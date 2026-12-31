@@ -31,7 +31,7 @@ Keep private
 
 Unofficial. Tested on Mac only. The whole program is in this file as plain text. MIT, (c) 2026 MouseTech.
 """
-import argparse, os, re, shutil, subprocess, sys, time, urllib.request, webbrowser
+import argparse, os, re, shutil, struct, subprocess, sys, time, urllib.request, webbrowser, zlib
 from datetime import date
 from pathlib import Path
 
@@ -54,8 +54,57 @@ def install_files():
     for name, text in FILES.items():
         (APP / name).write_text(text, encoding='utf-8')
 
+ICON = [
+    '................',
+    '...........SSSS.',
+    '..GG.YYYY.GG.NSS',
+    '.GPPGYWWYGPPGN.S',
+    '.GPPYYYYYYPPGN..',
+    '..GGGGGGGGGG.N..',
+    '..GKKGGGGKKGN...',
+    '..GKKGGGGKKGN...',
+    '.W.GGGPPGGG.N...',
+    '..W.GGPPGG.WN...',
+    '....GGGGGGGGN...',
+    '...GGWWWWGGNN...',
+    '...GGWWWWGGG....',
+    '...GGGGGGGG.....',
+    '....GG..GG......',
+    '................']
+INKS = {'S': (205, 214, 222), 'N': (150, 96, 46), 'G': (190, 190, 204), 'P': (255, 150, 180),
+        'Y': (255, 210, 63), 'W': (255, 248, 222), 'K': (20, 20, 28)}
+
+def write_icon(path, size=512):
+    """Draws the mining mouse as a PNG, so no picture file has to be downloaded."""
+    cell, radius, rows = size // 16, size // 5, []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            dx, dy = max(radius - x, x - (size - 1 - radius), 0), max(radius - y, y - (size - 1 - radius), 0)
+            if dx * dx + dy * dy > radius * radius:
+                row += bytes(4)
+            else:
+                row += bytes(INKS.get(ICON[y // cell][x // cell], (16, 36, 58))) + b'\xff'
+        rows.append(bytes(row))
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0))
+                     + chunk(b'IDAT', zlib.compress(b''.join(rows), 9)) + chunk(b'IEND', b''))
+
+def mac_icon(target, picture):
+    """Asks macOS to show the picture as that file's icon. If it cannot, the plain icon stays."""
+    script = ('ObjC.import("AppKit");function run(a){var i=$.NSImage.alloc.initWithContentsOfFile(a[0]);'
+              'return $.NSWorkspace.sharedWorkspace.setIconForFileOptions(i,a[1],0)}')
+    try:
+        subprocess.run(['osascript', '-l', 'JavaScript', '-e', script, str(picture), str(target)],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
 def add_shortcuts():
     py, app = sys.executable, APP / 'app.py'
+    picture = DEST / 'icon.png'
+    write_icon(picture)
     for path in shortcuts():
         if path.parent.name == 'Desktop' and not path.parent.is_dir():
             continue
@@ -63,12 +112,14 @@ def add_shortcuts():
         if WINDOWS:
             text = '@echo off\n"%s" "%s"\npause\n' % (py, app)
         elif path.suffix == '.desktop':
-            text = '[Desktop Entry]\nType=Application\nName=Kallima Miner UI\nExec="%s" "%s"\nTerminal=true\n' % (py, app)
+            text = '[Desktop Entry]\nType=Application\nName=Kallima Miner UI\nExec="%s" "%s"\nIcon=%s\nTerminal=true\n' % (py, app, picture)
         else:
             text = '#!/bin/sh\nexec "%s" "%s" "$@"\n' % (py, app)
         path.write_text(text, encoding='utf-8')
         if not WINDOWS:
             path.chmod(0o755)
+        if MAC and path.parent.name == 'Desktop':
+            mac_icon(path, picture)
 
 def running_url():
     """The panel already open from an earlier run, if there is one."""
@@ -833,7 +884,7 @@ button.fn{font-size:9px;height:29px}
 .cmds{height:348px}.tips{margin-top:8px;padding-top:6px;border-top:2px dashed #2a2a5566;font-size:12px;line-height:19px}.tips p{margin-bottom:3px}
 .t-neon .tips{border-color:#29f3ff88}
 @media (max-height:760px){.icons{flex-wrap:wrap;height:100%;gap:2px}#modern .icon{font-size:11px}.pi.big{width:30px;height:30px}}
-#bootart{display:flex;align-items:center;justify-content:center;gap:40px;flex-wrap:wrap;margin-top:4vh;color:#59ff9a;text-shadow:0 0 6px #59ff9a99}#bootart[hidden]{display:none}
+#bootart{display:flex;align-items:center;justify-content:flex-start;gap:40px;flex-wrap:wrap;padding:0 28px;color:#c0c0c0}#bootart[hidden]{display:none}
 #bootlogo{font:clamp(9px,1.4vw,18px)/1.15 Menlo,"SF Mono",Consolas,monospace}
 </style>
 </head>
@@ -841,7 +892,7 @@ button.fn{font-size:9px;height:29px}
 <div id="wall"></div>
 <div id="safe" hidden><div>It is now safe to close this window.<br><small>Your miner is not affected.</small></div></div>
 <div id="themes"><button data-theme="pc">80s DOS</button><button data-theme="modern">RETRO 95</button><button data-theme="neon">NEON 84</button></div>
-<main id="modern"><div id="boot" hidden><pre id="bios"></pre><div id="bootart" hidden><pre id="bootlogo" role="img" aria-label="MOUSE"></pre><canvas id="bootmouse" width="176" height="154" role="img" aria-label="A mouse in a mining helmet"></canvas></div><div id="splash95" hidden><div class="logo95"><i class="pi" data-pi="mouse"></i><h1>MouseTech<b>95</b></h1></div><div class="slide"></div></div></div><div id="desktop"><div class="icons"><button class="icon" data-open-win="readme"><i class="pi big" data-pi="note"></i><span>Read Me</span></button><button class="icon" data-open-win="computer"><i class="pi big" data-pi="pc"></i><span>My Computer</span></button><button class="icon" data-open-win="miner"><i class="pi big" data-pi="pick"></i><span>Kallima Miner</span></button><button class="icon" data-open-win="wallet"><i class="pi big" data-pi="bag"></i><span>Wallet</span></button><button class="icon" data-open-win="perf"><i class="pi big" data-pi="chart"></i><span>Performance</span></button><button class="icon" data-open-win="cmd"><i class="pi big" data-pi="term"></i><span>Command Prompt</span></button><button class="icon" data-cmd="guide"><i class="pi big" data-pi="help"></i><span>Guide</span></button><button class="icon" data-open-win="bin"><i class="pi big" data-pi="bin"></i><span>Recycle Bin</span></button></div><div class="brand95">MouseTech<b>95</b><small>Closing this window does not stop mining.</small></div><section class="win " id="w-readme" data-title="Read Me" data-icon="note" data-open="0" hidden><div class="tb"><i class="pi" data-pi="note"></i><span>Read Me</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives" style="display:block"><p style="margin-bottom:8px">Type a word, then press Enter.</p><p style="margin-bottom:8px">Attempts going up means it is working.</p><p style="margin-bottom:8px">Wins are blocks you have earned.</p><p style="margin-bottom:8px">In the Command Prompt, type HELP to see every command.</p><p style="margin-bottom:8px">This panel only watches. Closing it changes nothing: your miner keeps going.</p></div></div></section><section class="win " id="w-miner" data-title="Kallima Miner" data-icon="pick" data-open="1" hidden><div class="tb"><i class="pi" data-pi="pick"></i><span>Kallima Miner</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="menu"><div class="m"><button class="mh">File</button><div class="dd" hidden><button data-cmd="status">Refresh</button><button data-cmd="shutdown">Shut Down...</button></div></div><div class="m"><button class="mh">Mining</button><div class="dd" hidden><button data-cmd="wins">Check wins</button></div></div><div class="m"><button class="mh">View</button><div class="dd" hidden><button data-open-win="props">Properties</button><button data-open-win="perf">Performance</button><button data-open-win="cmd">Command Prompt</button></div></div><div class="m"><button class="mh">Help</button><div class="dd" hidden><button data-cmd="help">Commands</button><button data-cmd="guide">Online guide</button></div></div></div><div class="toolbar"><button data-cmd="status"><i class="pi mid" data-pi="sync"></i>Refresh</button><button data-cmd="wins"><i class="pi mid" data-pi="bag"></i>Wins</button></div><div class="wb"><div class="row2"><i class="pi big" data-pi="pick"></i><div><h2 id="mState">Booting</h2><p id="mSub"></p></div><span class="pill" id="mPill">Connecting</span></div><small class="barlabel">Activity light (moves while mining, not progress)</small><div id="mBar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p id="mAdvice">checking...</p></div><div class="sbar"><span>Block <b data-from="height"></b></span><span><b data-from="speed"></b> attempts/sec</span><span id="mChecked">not checked yet</span></div></section><section class="win " id="w-props" data-title="Properties" data-icon="gear" data-open="1" hidden><div class="tb"><i class="pi" data-pi="gear"></i><span>Properties</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="tabs"><span class="on">General</span></div><div class="wb"><dl><dt>Balance</dt><dd data-from="balance"></dd><dt>Recorded wins</dt><dd data-from="wins"></dd><dt>Block height</dt><dd data-from="height"></dd><dt>Last block</dt><dd data-from="age"></dd><dt>Node</dt><dd data-from="node"></dd><dt>Wallet</dt><dd data-from="wallet"></dd><dt>Miner</dt><dd data-from="miner"></dd><dt>Pool peer</dt><dd data-from="peer"></dd><dt>Server up</dt><dd data-from="uptime"></dd><dt>Disk used</dt><dd data-from="disk"></dd><dt>Rent due in</dt><dd data-from="rent"></dd></dl></div></section><section class="win " id="w-perf" data-title="Performance" data-icon="chart" data-open="1" hidden><div class="tb"><i class="pi" data-pi="chart"></i><span>Performance</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="meters"><fieldset><legend>Processor</legend><div class="vbar"><i id="cpuFill"></i></div><b id="cpuVal">-</b></fieldset><fieldset><legend>Memory</legend><div class="vbar"><i id="memFill"></i></div><b id="memVal">-</b></fieldset><fieldset class="wide"><legend>Mining speed history</legend><div class="graph"><svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Recent mining speed"><polyline id="mChart" points=""/></svg></div></fieldset></div><div class="row1"><small>Now <b data-from="speed"></b>/sec</small><small id="mChartNote">Collecting readings...</small></div></div></section><section class="win " id="w-cmd" data-title="Command Prompt" data-icon="term" data-open="1" hidden><div class="tb"><i class="pi" data-pi="term"></i><span>Command Prompt</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="menu"><div class="m"><button class="mh">File</button><div class="dd" hidden><button data-cmd="cls">Clear screen</button></div></div><div class="m"><button class="mh">Edit</button><div class="dd" hidden><button data-cmd="login">Copy login</button><button data-cmd="address">Show address</button></div></div></div><div class="wb"><div class="cmdbox"><pre id="mTerm"></pre><div>C:\MOUSETECH&gt; <span id="mLine"></span><span class="cur">_</span></div></div></div></section><section class="win " id="w-computer" data-title="My Computer" data-icon="pc" data-open="0" hidden><div class="tb"><i class="pi" data-pi="pc"></i><span>My Computer</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives"><div class="drive95"><i class="pi big" data-pi="disk"></i><b>Server (C:)</b><small><span data-from="disk"></span> full</small></div><div class="drive95"><i class="pi big" data-pi="pick"></i><b>Miner</b><small><span data-from="miner"></span></small></div><div class="drive95"><i class="pi big" data-pi="bag"></i><b>Wallet</b><small><span data-from="wallet"></span></small></div><div class="drive95"><i class="pi big" data-pi="globe"></i><b>Node</b><small><span data-from="node"></span></small></div></div><p class="status95">Server up <span data-from="uptime"></span>. Rent due in <span data-from="rent"></span>.</p></div></section><section class="win " id="w-wallet" data-title="Wallet" data-icon="bag" data-open="0" hidden><div class="tb"><i class="pi" data-pi="bag"></i><span>Wallet</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><small>Balance</small><h3 data-from="balance"></h3><p>Recorded wins: <b data-from="wins"></b></p><div class="btns"><button data-cmd="address">Show address</button><button data-cmd="wins">Check wins</button></div><p class="status95">Your recovery words are not stored in this panel.</p></div></section><section class="win " id="w-bin" data-title="Recycle Bin" data-icon="bin" data-open="0" hidden><div class="tb"><i class="pi" data-pi="bin"></i><span>Recycle Bin</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives"></div><p class="status95">0 object(s)</p></div></section></div><div id="startMenu" hidden><div class="rail">MouseTech<b>95</b></div><div class="items"><button data-open-win="miner"><i class="pi" data-pi="pick"></i>Kallima Miner</button><button data-open-win="props"><i class="pi" data-pi="gear"></i>Properties</button><button data-cmd="login"><i class="pi" data-pi="key"></i>Copy login</button><button data-cmd="address"><i class="pi" data-pi="bag"></i>Wallet address</button><button data-cmd="help"><i class="pi" data-pi="help"></i>Help</button><button data-cmd="shutdown"><i class="pi" data-pi="off"></i>Shut Down...</button></div></div><div id="dlg" class="win active" role="alertdialog" aria-labelledby="dlgText" hidden><div class="tb"><span>Kallima Miner</span><button id="dlgX" aria-label="Close">x</button></div><div class="dbody"><i class="xicon">x</i><p id="dlgText"></p></div><button id="dlgOk">OK</button></div><nav class="taskbar"><button id="startBtn"><i class="pi" data-pi="mouse"></i>Start</button><span id="tasks"></span><span id="tbClock"></span><span id="tbThemes"></span></nav></main>
+<main id="modern"><div id="boot" hidden><pre id="bios"></pre><div id="bootart" hidden><pre id="bootlogo" role="img" aria-label="MOUSE"></pre><canvas id="bootmouse" width="176" height="154" role="img" aria-label="A mouse in a mining helmet"></canvas></div><div id="splash95" hidden><div class="logo95"><i class="pi" data-pi="mouse"></i><h1>MouseTech<b>95</b></h1></div><div class="slide"></div></div></div><div id="desktop"><div class="icons"><button class="icon" data-open-win="readme"><i class="pi big" data-pi="note"></i><span>Read Me</span></button><button class="icon" data-open-win="computer"><i class="pi big" data-pi="pc"></i><span>My Computer</span></button><button class="icon" data-open-win="miner"><i class="pi big" data-pi="pick"></i><span>Kallima Miner</span></button><button class="icon" data-open-win="wallet"><i class="pi big" data-pi="bag"></i><span>Wallet</span></button><button class="icon" data-open-win="perf"><i class="pi big" data-pi="chart"></i><span>Performance</span></button><button class="icon" data-open-win="cmd"><i class="pi big" data-pi="term"></i><span>Command Prompt</span></button><button class="icon" data-cmd="guide"><i class="pi big" data-pi="help"></i><span>Guide</span></button><button class="icon" data-open-win="bin"><i class="pi big" data-pi="bin"></i><span>Recycle Bin</span></button></div><div class="brand95">MouseTech<b>95</b><small>Closing this window does not stop mining.</small></div><section class="win " id="w-readme" data-title="Read Me" data-icon="note" data-open="0" hidden><div class="tb"><i class="pi" data-pi="note"></i><span>Read Me</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives" style="display:block"><p style="margin-bottom:8px">Type commands in the terminal, or click one, then press Enter.</p><p style="margin-bottom:8px">This panel only watches. Closing it changes nothing: your miner keeps going.</p></div></div></section><section class="win " id="w-miner" data-title="Kallima Miner" data-icon="pick" data-open="1" hidden><div class="tb"><i class="pi" data-pi="pick"></i><span>Kallima Miner</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="menu"><div class="m"><button class="mh">File</button><div class="dd" hidden><button data-cmd="status">Refresh</button><button data-cmd="shutdown">Shut Down...</button></div></div><div class="m"><button class="mh">Mining</button><div class="dd" hidden><button data-cmd="wins">Check wins</button></div></div><div class="m"><button class="mh">View</button><div class="dd" hidden><button data-open-win="props">Properties</button><button data-open-win="perf">Performance</button><button data-open-win="cmd">Command Prompt</button></div></div><div class="m"><button class="mh">Help</button><div class="dd" hidden><button data-cmd="help">Commands</button><button data-cmd="guide">Online guide</button></div></div></div><div class="toolbar"><button data-cmd="status"><i class="pi mid" data-pi="sync"></i>Refresh</button><button data-cmd="wins"><i class="pi mid" data-pi="bag"></i>Wins</button></div><div class="wb"><div class="row2"><i class="pi big" data-pi="pick"></i><div><h2 id="mState">Booting</h2><p id="mSub"></p></div><span class="pill" id="mPill">Connecting</span></div><small class="barlabel">Activity light (moves while mining, not progress)</small><div id="mBar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p id="mAdvice">checking...</p></div><div class="sbar"><span>Block <b data-from="height"></b></span><span><b data-from="speed"></b> attempts/sec</span><span id="mChecked">not checked yet</span></div></section><section class="win " id="w-props" data-title="Properties" data-icon="gear" data-open="1" hidden><div class="tb"><i class="pi" data-pi="gear"></i><span>Properties</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="tabs"><span class="on">General</span></div><div class="wb"><dl><dt>Balance</dt><dd data-from="balance"></dd><dt>Recorded wins</dt><dd data-from="wins"></dd><dt>Block height</dt><dd data-from="height"></dd><dt>Last block</dt><dd data-from="age"></dd><dt>Node</dt><dd data-from="node"></dd><dt>Wallet</dt><dd data-from="wallet"></dd><dt>Miner</dt><dd data-from="miner"></dd><dt>Pool peer</dt><dd data-from="peer"></dd><dt>Server up</dt><dd data-from="uptime"></dd><dt>Disk used</dt><dd data-from="disk"></dd><dt>Rent due in</dt><dd data-from="rent"></dd></dl></div></section><section class="win " id="w-perf" data-title="Performance" data-icon="chart" data-open="1" hidden><div class="tb"><i class="pi" data-pi="chart"></i><span>Performance</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="meters"><fieldset><legend>Processor</legend><div class="vbar"><i id="cpuFill"></i></div><b id="cpuVal">-</b></fieldset><fieldset><legend>Memory</legend><div class="vbar"><i id="memFill"></i></div><b id="memVal">-</b></fieldset><fieldset class="wide"><legend>Mining speed history</legend><div class="graph"><svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Recent mining speed"><polyline id="mChart" points=""/></svg></div></fieldset></div><div class="row1"><small>Now <b data-from="speed"></b>/sec</small><small id="mChartNote">Collecting readings...</small></div></div></section><section class="win " id="w-cmd" data-title="Command Prompt" data-icon="term" data-open="1" hidden><div class="tb"><i class="pi" data-pi="term"></i><span>Command Prompt</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="menu"><div class="m"><button class="mh">File</button><div class="dd" hidden><button data-cmd="cls">Clear screen</button></div></div><div class="m"><button class="mh">Edit</button><div class="dd" hidden><button data-cmd="login">Copy login</button><button data-cmd="address">Show address</button></div></div></div><div class="wb"><div class="cmdbox"><pre id="mTerm"></pre><div>C:\MOUSETECH&gt; <span id="mLine"></span><span class="cur">_</span></div></div></div></section><section class="win " id="w-computer" data-title="My Computer" data-icon="pc" data-open="0" hidden><div class="tb"><i class="pi" data-pi="pc"></i><span>My Computer</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives"><div class="drive95"><i class="pi big" data-pi="disk"></i><b>Server (C:)</b><small><span data-from="disk"></span> full</small></div><div class="drive95"><i class="pi big" data-pi="pick"></i><b>Miner</b><small><span data-from="miner"></span></small></div><div class="drive95"><i class="pi big" data-pi="bag"></i><b>Wallet</b><small><span data-from="wallet"></span></small></div><div class="drive95"><i class="pi big" data-pi="globe"></i><b>Node</b><small><span data-from="node"></span></small></div></div><p class="status95">Server up <span data-from="uptime"></span>. Rent due in <span data-from="rent"></span>.</p></div></section><section class="win " id="w-wallet" data-title="Wallet" data-icon="bag" data-open="0" hidden><div class="tb"><i class="pi" data-pi="bag"></i><span>Wallet</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><small>Balance</small><h3 data-from="balance"></h3><p>Recorded wins: <b data-from="wins"></b></p><div class="btns"><button data-cmd="address">Show address</button><button data-cmd="wins">Check wins</button></div><p class="status95">Your recovery words are not stored in this panel.</p></div></section><section class="win " id="w-bin" data-title="Recycle Bin" data-icon="bin" data-open="0" hidden><div class="tb"><i class="pi" data-pi="bin"></i><span>Recycle Bin</span><button data-act="min" aria-label="Minimise">_</button><button data-act="max" aria-label="Maximise">&#9633;</button><button data-act="close" aria-label="Close">x</button></div><div class="wb"><div class="drives"></div><p class="status95">0 object(s)</p></div></section></div><div id="startMenu" hidden><div class="rail">MouseTech<b>95</b></div><div class="items"><button data-open-win="miner"><i class="pi" data-pi="pick"></i>Kallima Miner</button><button data-open-win="props"><i class="pi" data-pi="gear"></i>Properties</button><button data-cmd="login"><i class="pi" data-pi="key"></i>Copy login</button><button data-cmd="address"><i class="pi" data-pi="bag"></i>Wallet address</button><button data-cmd="help"><i class="pi" data-pi="help"></i>Help</button><button data-cmd="shutdown"><i class="pi" data-pi="off"></i>Shut Down...</button></div></div><div id="dlg" class="win active" role="alertdialog" aria-labelledby="dlgText" hidden><div class="tb"><span>Kallima Miner</span><button id="dlgX" aria-label="Close">x</button></div><div class="dbody"><i class="xicon">x</i><p id="dlgText"></p></div><button id="dlgOk">OK</button></div><nav class="taskbar"><button id="startBtn"><i class="pi" data-pi="mouse"></i>Start</button><span id="tasks"></span><span id="tbClock"></span><span id="tbThemes"></span></nav></main>
 <div id="scene">
   <div id="mini">
     <div id="miniTitle">mining.exe</div>
@@ -892,7 +943,7 @@ button.fn{font-size:9px;height:29px}
       <dt>WINS</dt><dd>blocks you won</dd>
       <dt>BALANCE</dt><dd>what you have</dd><dt>ADDRESS</dt><dd>your wallet address</dd>
       <dt>LOGIN</dt><dd>copy the SSH line</dd><dt>GUIDE</dt><dd>open their guide</dd><dt>CLS</dt><dd>clear the screen</dd><dt>SHUTDOWN</dt><dd>close this panel</dd><dt>THEME</dt><dd>change the look</dd>
-    </dl><div class="tips"><p>Type a word, then press Enter.</p><p>Attempts going up means it is working.</p><p>Wins are blocks you have earned.</p></div></div>
+    </dl><div class="tips"><p>Type commands in the terminal, or click one, then press Enter.</p></div></div>
     <div class="card note y">This panel only watches. Closing it changes nothing: your miner keeps going.</div>
     <div class="card note p">Never type recovery words or invite words into this thing.</div>
   </div>
@@ -983,7 +1034,7 @@ async function job(intro,fn){
 }
 const need=r=>{if(r.error)throw new Error(r.error);return r};
 const CMDS={
-  help:()=>say('STATUS  WINS  BALANCE  ADDRESS\nLOGIN  GUIDE  THEME  CLS  SHUTDOWN\nType a word, then press Enter.\nAttempts going up = working. Wins = blocks you have earned.'),
+  help:()=>say('STATUS  WINS  BALANCE  ADDRESS\nLOGIN  GUIDE  THEME  CLS  SHUTDOWN\nType commands in the terminal, or click one, then press Enter.'),
   status:()=>job('reading the server...',async()=>{await refresh();say('done.')}),
   balance:()=>job('counting the pennies...',async()=>{await refresh();say('balance: '+$('balance').textContent)}),
   wins:()=>job('asking the pool...',async()=>{const r=need(await api('wins'));if(!r.wins)return say('could not check, try later.');set('wins',String(r.wins.recorded_awards));say(r.wins.recorded_awards?'WINS: '+r.wins.recorded_awards+'  '+JSON.stringify(r.wins.states):'no wins yet. keep digging.')}),
@@ -1045,8 +1096,8 @@ const PAINT={G:'#b9b9c6',P:'#ff9fb8',Y:'#ffd23f',W:'#fff6d0',K:'#111111'};
 function sprite(pen,rows,x,y,size,only){
   const neon=theme==='neon',at=(r,i)=>(rows[r]||'')[i]||'.',t=Math.max(2,Math.round(size/4));
   rows.forEach((row,r)=>{if(only!==undefined&&r!==only)return;[...row].forEach((c,i)=>{if(c==='.')return;
-    const ink=neon?(c==='Y'?'#ffe259':c==='P'?'#ff3fd1':'#29f3ff'):'#59ff9a',px=x+i*size,py=y+r*size;
-    pen.fillStyle=ink;pen.shadowColor=ink;pen.shadowBlur=neon?10:4;
+    const ink=neon?(c==='Y'?'#ffe259':c==='P'?'#ff3fd1':'#29f3ff'):theme==='modern'?'#c0c0c0':'#59ff9a',px=x+i*size,py=y+r*size;
+    pen.fillStyle=ink;pen.shadowColor=ink;pen.shadowBlur=neon?10:theme==='modern'?0:4;
     if(c==='K'){pen.fillRect(px,py,size,size);return}
     const edge=(rr,ii)=>at(rr,ii)!==c;
     if(edge(r-1,i))pen.fillRect(px,py,size,t);if(edge(r+1,i))pen.fillRect(px,py+size-t,size,t);
@@ -1094,15 +1145,15 @@ async function boot95(){const box=$('boot'),run=String(+(box.dataset.run||0)+1);
   const on=()=>box.dataset.run===run&&!box.hidden;box.hidden=false;$('splash95').hidden=true;$('bootart').hidden=true;$('bios').hidden=false;set('bios','');
   // 1. the startup checks type themselves out
   for(const line of ['MOUSETECH BIOS v4.51','CPU: Pentium 90 MHz','Memory test: 16384K OK','Detecting server ... found','','C:\\MOUSETECH> WIN']){
-    for(const ch of line){if(!on())return;$('bios').textContent+=ch;await wait(28)}
-    $('bios').textContent+='\n';await wait(160)}
+    for(const ch of line){if(!on())return;$('bios').textContent+=ch;await wait(14)}
+    $('bios').textContent+='\n';await wait(70)}
   // 2. the DOS art draws in
-  await wait(400);if(!on())return;$('bootart').hidden=false;set('bootlogo','');
+  await wait(200);if(!on())return;$('bootart').hidden=false;set('bootlogo','');
   const art=$('bootmouse').getContext('2d'),lines=[];art.clearRect(0,0,176,154);
-  for(let r=0;r<MASCOT.length&&on();r++){if(r<BIG.length){lines.push(BIG[r]);set('bootlogo',lines.join('\n'))}sprite(art,MASCOT,0,0,11,r);await wait(90)}
-  await wait(1800);if(!on())return;
+  for(let r=0;r<MASCOT.length&&on();r++){if(r<BIG.length){lines.push(BIG[r]);set('bootlogo',lines.join('\n'))}sprite(art,MASCOT,0,0,11,r);await wait(60)}
+  await wait(3200);if(!on())return;
   // 3. flick to the MouseTech 95 screen, then the desktop
-  $('splash95').hidden=false;await wait(6000);if(on())box.hidden=true}
+  $('splash95').hidden=false;await wait(1500);if(on())box.hidden=true}
 function setTheme(name){theme=THEMES.includes(name)?name:'pc';document.body.className='t-'+theme;
   document.querySelectorAll('#themes button').forEach(b=>b.className=b.dataset.theme===theme?'on':'');
   try{localStorage.setItem('rig-theme',theme)}catch(e){}
