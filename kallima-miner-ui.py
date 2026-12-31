@@ -7,15 +7,19 @@ mining or not, block height, balance, wins and server health, in three retro loo
 
 What it needs
   Python 3.8 or newer on the computer you want to see it on.
+  A name to show on screen: any nickname (--name). It is only used by the panel.
   The miner: either on this computer (Linux), or on a server you can reach with SSH.
-  For a server: its IP address, the username you mine under, and an SSH key that logs in to it.
+  For a server: its IP address. The server login username and SSH key are looked for in this
+  computer's login history for that address (run with just --host IP), and asked for if not found.
+  The username is the account the miner runs under. Kallima does not run as root, so it is not
+  root, even if the server provider's email says root.
   If you only have a password, a key can be added; the password is typed in your own terminal.
 
 Running it
   python3 kallima-miner-ui.py                                   asks for what it needs
   python3 kallima-miner-ui.py --local                           miner is on this computer
   python3 kallima-miner-ui.py --host IP --user NAME --key KEY   miner is on a server
-  Optional: --name PLAYER  --rent YYYY-MM-DD  --uninstall      (Windows: py instead of python3)
+  Optional: --port SSHPORT  --name PLAYER  --rent YYYY-MM-DD  --uninstall      (Windows: py instead of python3)
 
 What it does
   Installs to ~/.kallima-miner-ui, adds a desktop icon and a kallima-miner-ui command, and opens in your
@@ -49,6 +53,8 @@ def install_files():
     APP.mkdir(parents=True, exist_ok=True)
     for name, text in FILES.items():
         (APP / name).write_text(text, encoding='utf-8')
+
+def add_shortcuts():
     py, app = sys.executable, APP / 'app.py'
     for path in shortcuts():
         if path.parent.name == 'Desktop' and not path.parent.is_dir():
@@ -99,14 +105,15 @@ def start_panel(show):
             print('Panel open at ' + url + '  (close it with SHUTDOWN in the panel)')
             return
         time.sleep(0.2)
-    print('The panel did not start. Open "Kallima Miner UI" from your desktop instead.')
+    print('The panel did not start. Run kallima-miner-ui.py again.')
 
 def main():
     parser = argparse.ArgumentParser(description='Set up Kallima Miner UI.')
     where = parser.add_mutually_exclusive_group()
     where.add_argument('--host', help='IP address of the server your miner is on')
     where.add_argument('--local', action='store_true', help='the miner is on this computer')
-    parser.add_argument('--user', help='the username you log in to that server with')
+    parser.add_argument('--user', help='server login username (the word before the @), not a nickname')
+    parser.add_argument('--port', type=int, default=22, help='SSH port, only if your server does not use 22')
     parser.add_argument('--key', default='', help='name or path of the SSH key for that server')
     parser.add_argument('--name', default='MINER')
     parser.add_argument('--rent', default='', help='YYYY-MM-DD, optional')
@@ -123,6 +130,8 @@ def main():
         shutil.rmtree(DEST, ignore_errors=True)
         print('Removed. Your miner and any SSH keys were left alone.')
         return 0
+    if args.local and not sys.platform.startswith('linux'):
+        sys.exit('--local is for a miner on this computer, which needs Linux. For a server use --host.')
     install_files()
     sys.path.insert(0, str(APP))
     sys.dont_write_bytecode = True
@@ -132,13 +141,31 @@ def main():
             sys.exit('Say where the miner is: --local, or --host ADDRESS --user USERNAME')
         code = setup.main()
         if code == 0:
+            add_shortcuts()
             start_panel(not args.no_browser)
         return code
     config = {'mode': 'local' if args.local else 'ssh'}
     if args.host:
-        if not (common.HOST_RE.fullmatch(args.host) and args.user and common.USER_RE.fullmatch(args.user)):
-            sys.exit('A server needs both: --host ADDRESS --user USERNAME')
-        config.update(host=args.host, user=args.user, port_ssh=22)
+        if not common.HOST_RE.fullmatch(args.host):
+            sys.exit('That does not look like a server address.')
+        if not args.user:
+            past = setup.past_login(args.host)
+            if past:
+                print('Login history for this address shows username "%s"%s.' % (past[0], ' and key "%s"' % Path(past[1]).name if past[1] else ''))
+                print('To use it, add: --user %s%s' % (past[0], ' --key ' + Path(past[1]).name if past[1] else ''))
+            else:
+                print('No earlier login to this address was found. --user is needed: the server login username,')
+                print('the account on the server that the miner runs under. It is not a nickname. Kallima does not')
+                print('run as root, so it is not root, even if the server provider\'s email says root.')
+            if not args.key:
+                keys = setup.key_files()
+                print('--key is also needed. Keys on this computer: ' + (', '.join(k.name for k in keys) if keys else 'none yet'))
+            return 3
+        if not common.USER_RE.fullmatch(args.user):
+            sys.exit('Usernames are lower case letters, numbers, - or _.')
+        if not 0 < args.port < 65536:
+            sys.exit('The SSH port is a number from 1 to 65535.')
+        config.update(host=args.host, user=args.user, port_ssh=args.port)
         keys = setup.key_files()
         if args.key:
             config['key'] = setup.named_key(args.key)
@@ -168,6 +195,7 @@ def main():
         print('Not working yet: ' + result['error'])
         return 1
     common.save(config)
+    add_shortcuts()
     print('Connected. Node %s, wallet %s, miner %s.' % tuple('running' if result.get(k) else 'not running' for k in ('node', 'wallet', 'miner')))
     start_panel(not args.no_browser)
     return 0
@@ -332,6 +360,32 @@ def yes(question, default=False):
     answer = input(question + (' [Y/n]: ' if default else ' [y/N]: ')).strip().lower()
     return default if not answer else answer.startswith('y')
 
+def past_login(host):
+    """How this computer has logged in to that address before. Looks only at history lines naming it."""
+    found = []
+    for name in ('.zsh_history', '.bash_history'):
+        try:
+            text = (Path.home() / name).read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if host not in line:
+                continue
+            command = re.sub(r'^: \d+:\d+;', '', line).strip()
+            words = [w.strip('"').strip("'") for w in command.split()]
+            if not words or words[0] != 'ssh':
+                continue
+            for i, word in enumerate(words[1:], 1):
+                user, at, address = word.partition('@')
+                if at and address == host and common.USER_RE.fullmatch(user):
+                    key = named_key(words[words.index('-i') + 1]) if '-i' in words[:-1] else ''
+                    found.append((user, key))
+    if not found:
+        return None
+    # an ordinary account is more likely to be the miner than root; then the latest, then one with a key
+    ordinary = [f for f in found if f[0] != 'root'] or found
+    return ([f for f in ordinary if f[1]] or ordinary)[-1]
+
 def key_files():
     """Names of the keys on this computer. Only file names are read, never their contents."""
     ssh_dir = Path.home() / '.ssh'
@@ -407,14 +461,28 @@ def main():
             if common.HOST_RE.fullmatch(config['host']):
                 break
             print('That does not look like an address.')
-        while True:
-            config['user'] = ask('Username you log in to it with', old.get('user', ''))
+        past = past_login(config['host'])
+        if past and yes('\nYou have logged in to it from here as "%s"%s. Use that?' % (past[0], ' with the key ' + Path(past[1]).name if past[1] else ''), True):
+            old = dict(old, user=past[0], key=past[1] or old.get('key', ''))
+        else:
+            past = None
+        while not past:
+            print('\nThis is the account on the server that your miner runs under, not a nickname.')
+            print('Kallima does not run as root, so it is not root, even if your server email says root.')
+            config['user'] = ask('Server login username', old.get('user', ''))
             if common.USER_RE.fullmatch(config['user']):
                 break
             print('Usernames are lower case letters, numbers, - or _.')
-        config['port_ssh'] = old.get('port_ssh', 22)
-        config['key'] = choose_key(old.get('key', ''))
-    name = re.sub(r'[^A-Za-z0-9 _-]', '', ask('\nOptional: player name shown on screen', old.get('name', 'MINER')))[:16]
+        if past:
+            config['user'] = past[0]
+        while True:
+            port = ask('SSH port (just press Enter unless you were given a different one)', str(old.get('port_ssh', 22)))
+            if port.isdigit() and 0 < int(port) < 65536:
+                config['port_ssh'] = int(port)
+                break
+            print('That is a number, usually 22.')
+        config['key'] = past[1] if past and past[1] else choose_key(old.get('key', ''))
+    name = re.sub(r'[^A-Za-z0-9 _-]', '', ask('\nName to show on screen (any nickname)', old.get('name', 'MINER')))[:16]
     config['name'] = name or 'MINER'
     while True:
         rent = ask('Optional: date your server rent is due, YYYY-MM-DD (Enter to skip)', old.get('rent', ''))
@@ -432,7 +500,7 @@ def main():
         result = common.ask_miner(config, 'status')
     if result.get('error'):
         print('\nNot working yet: ' + result['error'])
-        print('Your answers are saved. Fix the problem and run setup again.')
+        print('Your answers are saved. Fix the problem and run kallima-miner-ui.py again.')
         return 1
     print('\nConnected. Node %s, wallet %s, miner %s.' % tuple('running' if result.get(k) else 'not running' for k in ('node', 'wallet', 'miner')))
     return 0
@@ -504,7 +572,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     if not CONFIG:
-        sys.exit('Not set up yet. Run the installer, or: python3 setup.py')
+        sys.exit('Not set up yet. Run kallima-miner-ui.py first.')
     first = CONFIG.get('port', 8790)
     for port in range(first, first + 10):
         try:
