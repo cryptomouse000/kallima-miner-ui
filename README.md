@@ -13,7 +13,7 @@ Unofficial. View only. Tested on Mac only; Linux and Windows are untested.
 
 ## Get it
 ```
-git clone --branch v1.3.0 --depth 1 https://github.com/cryptomouse000/kallima-miner-ui.git
+git clone --branch v1.4.0 --depth 1 https://github.com/cryptomouse000/kallima-miner-ui.git
 cd kallima-miner-ui
 ```
 Git may say "detached HEAD". That is expected, as you selected a release.
@@ -36,6 +36,9 @@ python3 kallima-miner-ui.py --host IP --user USERNAME --key KEYNAME --name NICKN
 
 ## Open it again
 Use the **Kallima Miner UI** icon on your desktop, or run `~/.local/bin/kallima-miner-ui`. Close it with `SHUTDOWN` in the panel. Closing it does not affect your miner.
+
+## Load on your miner
+While the panel is open it checks your miner every 20 seconds. On a small server, type `eco` and press Enter to confirm, which checks every 60 seconds instead. Type `eco` again to turn it off.
 
 ## Remove it
 ```
