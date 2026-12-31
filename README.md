@@ -13,7 +13,7 @@ Unofficial. View only. Tested on Mac only; Linux and Windows are untested.
 
 ## Get it
 ```
-git clone --branch v1.1.0 --depth 1 https://github.com/cryptomouse000/kallima-miner-ui.git
+git clone --branch v1.2.0 --depth 1 https://github.com/cryptomouse000/kallima-miner-ui.git
 cd kallima-miner-ui
 ```
 Git may say "detached HEAD". That is expected, as you selected a release.
