@@ -1034,7 +1034,9 @@ async function job(intro,fn){
 }
 const need=r=>{if(r.error)throw new Error(r.error);return r};
 let eco=false,ecoAsk=false;try{eco=!!localStorage.getItem('rig-eco')}catch(e){}
-function setEco(on){eco=on;ecoAsk=false;try{localStorage.setItem('rig-eco',on?'1':'')}catch(e){}}
+let timer=0,turn=0;
+function schedule(){clearTimeout(timer);const mine=++turn;timer=setTimeout(async()=>{await refresh();if(mine===turn)schedule()},eco?60000:20000)}
+function setEco(on){eco=on;ecoAsk=false;try{localStorage.setItem('rig-eco',on?'1':'')}catch(e){}schedule()}
 const CMDS={
   help:()=>say('STATUS  WINS  BALANCE  ADDRESS\nLOGIN  GUIDE  THEME  ECO  CLS  SHUTDOWN\nType commands in the terminal, or click one, then press Enter.'),
   status:()=>job('reading the server...',async()=>{await refresh();say('done.')}),
@@ -1043,8 +1045,7 @@ const CMDS={
   address:()=>job('fetching your address...',async()=>{const r=need(await api('address'));if(!r.address)return say('could not read it, try later.');const t=$('term'),before=t.textContent;say(r.address+'\n(private. hides in 60 seconds)');setTimeout(()=>{t.textContent=t.textContent.replace(r.address,'[address hidden]')},60000)}),
   login:()=>{if(!LOGIN)return say('your miner is on this computer, no login needed.');say('in Terminal:\n'+LOGIN);navigator.clipboard&&navigator.clipboard.writeText(LOGIN).then(()=>say('(copied)'),()=>{})},
   guide:()=>{window.open('https://synthetics.money/docs/mining/kallima','_blank','noopener')},
-  eco:()=>{if(eco){setEco(false);say('ECO MODE OFF. Checking every 20 seconds again.')}
-    else{ecoAsk=true;say('Enter eco mode to save CPU on your miner?\nPress ENTER to confirm.')}},
+  eco:()=>{ecoAsk=true;say(eco?'Turn eco mode off and check every 20 seconds again?\nPress ENTER to confirm.':'Enter eco mode to save CPU on your miner?\nPress ENTER to confirm.')},
   cls:()=>set('term',''),
   theme:()=>{const next=THEMES[(THEMES.indexOf(theme)+1)%THEMES.length];setTheme(next);say('look: '+{pc:'80s DOS',modern:'RETRO 95',neon:'NEON 84'}[next])},
   shutdown:()=>job('shutting down...',async()=>{need(await api('quit'));await wait(600);$('safe').hidden=false;mining=false;window.close()})
@@ -1059,7 +1060,7 @@ function complete(){const m=Object.keys(CMDS).filter(c=>c.startsWith(typed.toLow
   if(m.length===1){typed=m[0].toUpperCase();set('line',typed)}else if(typed&&m.length)say(m.join('  ').toUpperCase())}
 function press(k){
   typing++;
-  if(k==='ENTER'){const c=typed.trim().toLowerCase();if(c)past.push(typed);at=past.length;typed='';set('line','');if(!c){if(ecoAsk){setEco(true);say('ECO MODE ON. Checking every 60 seconds. Type ECO to turn it off.')}return}if(c!=='eco')ecoAsk=false;say('> '+c.toUpperCase());Object.hasOwn(CMDS,c)?CMDS[c]():say('Bad command or file name. Type HELP.');return}
+  if(k==='ENTER'){const c=typed.trim().toLowerCase();if(c)past.push(typed);at=past.length;typed='';set('line','');if(!c){if(ecoAsk){setEco(!eco);say(eco?'ECO MODE ON. Checking every 60 seconds. Type ECO to turn it off.':'ECO MODE OFF. Checking every 20 seconds again.')}return}if(c!=='eco')ecoAsk=false;say('> '+c.toUpperCase());Object.hasOwn(CMDS,c)?CMDS[c]():say('Bad command or file name. Type HELP.');return}
   if(k==='BKSP')typed=typed.slice(0,-1);else if(k==='ESC')typed='';else if(typed.length<24)typed+=k==='SPACE'?' ':k;
   set('line',typed);
 }
@@ -1139,7 +1140,7 @@ setInterval(()=>{step++;let s='';
   if(theme==='pc'){const n=mining?step%31:0;s='['+'\u2588'.repeat(n)+'\u2591'.repeat(30-n)+'] '+(mining?'searching for a block':'stopped')}
   else for(let i=0;i<64;i++)s+=mining?'.:+*#'[Math.random()*5|0]:'.';
   set('bar',s)},180);
-setInterval(()=>{set('clock',readAt?'checked '+Math.round((Date.now()-readAt)/1000)+'s ago'+(eco?'  (eco)':''):'not checked yet')},1000);
+setInterval(()=>{set('clock',(eco?'ECO: every 60s':'every 20s')+'  |  '+(readAt?'checked '+Math.round((Date.now()-readAt)/1000)+'s ago':'not checked yet'))},1000);
 set('rent',rentText());
 say('MouseTech BIOS v1.0   640K OK\nType HELP, or click a key.');
 extrude(document.querySelector('.mat'),6,232,45,22);
@@ -1275,7 +1276,7 @@ arrange();front($('w-miner'));
 set('who',CFG.name);set('who2',CFG.name);
 intro();refresh();
 // check every 20 seconds, or every 60 in eco mode to save CPU on the miner
-(function next(){setTimeout(async()=>{await refresh();next()},eco?60000:20000)})();
+schedule();
 async function quietWins(){try{
   let last;try{last=JSON.parse(localStorage.getItem('rig-wins'))}catch(e){}
   if(last&&Date.now()-last.at<600000)return set('wins',last.n);
