@@ -411,9 +411,11 @@ def last_find():
     # the miner saves a receipt when the pool accepts a find; only the file's time is read
     try:
         newest = max(p.stat().st_mtime for p in (Path.home() / '.local/share/kallima-miner/proof-receipts').glob('*.json'))
-        return max(0, round(time.time() - newest))
-    except (OSError, ValueError):
-        return None
+        return max(0, round(time.time() - newest)), int(newest)
+    except ValueError:
+        return None, 0  # no finds yet
+    except OSError:
+        return None, None
 
 MARK = '# kallima-miner-ui speed recorder'
 RECORDER = """# Added by Kallima Miner UI. Once a minute: notes the mining speed, keeps the last 24 hours.
@@ -500,10 +502,11 @@ def main():
     miner = any(any(a.endswith('/miner/client.py') for a in p) and 'start' in p for p in procs)
     def up(name):
         return any(p and name in p[0] for p in procs)
+    found, found_at = last_find()
     total, used, _ = shutil.disk_usage(str(HOME))
     mem = {l.split(':')[0]: int(l.split()[1]) for l in open('/proc/meminfo')}
     return {
-        'network': 'kallima', 'paused': False, 'net': network(procs), 'found': last_find(), 'history': history(),
+        'network': 'kallima', 'paused': False, 'net': network(procs), 'found': found, 'found_at': found_at, 'history': history(),
         'node': up('zebrad-kallima'), 'wallet': up('zallet-kallima'), 'miner': miner,
         'mining': run(base + ['miner', 'status']) if miner else '',
         'sync': js(run(wallet + ['status'])),
@@ -1188,7 +1191,7 @@ async function refresh(){
     set('miner',s.miner?'running':'stopped');
     set('peer',y&&y.approved_peer_connected?'connected':'not connected');
     set('height',y?y.height.toLocaleString():'-');
-    findAge=typeof s.found==='number'?s.found:null;set('found',typeof s.found==='number'?span(s.found)+' ago':'-');
+    findAge=typeof s.found==='number'?s.found:null;if(typeof s.found_at==='number')findStamp=s.found_at;set('found',typeof s.found==='number'?span(s.found)+' ago':'-');
     if(s.balance)set('balance',(s.balance.confirmed_unspent_zat/1e8).toFixed(4)+' SYNTH');
     set('disk',s.disk+'%');
     for(const k of ['cpu','mem'])if(s[k]!==undefined){$(k+'Fill').style.height=s[k]+'%';set(k+'Val',s[k]+'%')}
@@ -1210,7 +1213,7 @@ async function job(intro,fn){
   finally{working=false;$('busyled').className='led';document.querySelectorAll('.fn').forEach(b=>b.disabled=false)}
 }
 const need=r=>{if(r.error)throw new Error(r.error);return r};
-let net=null,won=null,samples=[],findAge=null; // seconds since the miner's last find
+let net=null,won=null,samples=[],findAge=null,findStamp=null; // seconds since the miner's last find, and the miner's own time for it
 try{samples=(JSON.parse(localStorage.getItem('rig-samples'))||[]).filter(p=>Date.now()-p[0]<864e5)}catch(e){}
 let live=0,liveAt=0; // the latest reading, for 'my speed'
 let recorded=false; // true once the miner's own recorder is answering
@@ -1721,15 +1724,16 @@ let shown=0,target=0;
 // One dot per attempt. A check takes several seconds, so this plays about 20 seconds behind: by then both
 // ends of what it is drawing are known, and it can run smoothly between them without freezing or jumping.
 const cv=$('ddots'),pen=cv.getContext('2d'),STEP=11;
-let reads=[],rate=15,findAt=null,nextFind=null,goldUntil=0,gold=-1,shownJob='',count=0,drawnAs='';
+let reads=[],rate=15,seenFind=null,nextFind=null,goldUntil=0,gold=-1,shownJob='',count=0,drawnAs='';
 function take(){
   if(!prev)return;const last=reads[reads.length-1];
   if(!last||prev.t>last.t){rate=figures().current||rate;
     // a new job began when its count was zero, worked back at your speed
     const start=!last||last.job!==prev.job?Math.max(last?last.t:0,prev.t-prev.n/rate*1000):last.start;
     reads.push({job:prev.job,n:prev.n,t:prev.t,start});if(reads.length>12)reads.shift()}
-  if(findAge!==null&&readAt){const t=readAt-findAge*1000;
-    if(findAt!==null&&t>findAt+8000)nextFind=t;findAt=findAt===null?t:Math.max(findAt,t)}}
+  // a new find is a newer time on the miner, never a guess from when a check happened to arrive
+  if(findStamp!==null&&readAt){if(seenFind!==null&&findStamp>seenFind)nextFind=readAt-(findAge||0)*1000;
+    seenFind=seenFind===null?findStamp:Math.max(seenFind,findStamp)}}
 // how many attempts the miner had made at a moment in the recent past
 function at(when){
   let i=reads.length-1;while(i>=0&&reads[i].start>when)i--;
@@ -1763,7 +1767,7 @@ function dots(){
   $('dwork').classList.toggle('d-found',lit);
   put('dtries',count.toLocaleString());
   $('dwhat').className=lit?'d-gold':'d-label';
-  put('dwhat',lit?'Found one! Sent to the pool':r.working?'attempts at this block, about':'attempts, waiting for the next block')}
+  put('dwhat',lit?'Found one! Sent to the pool':r.working?'attempts at this block':'attempts, waiting for the next block')}
 const scale=()=>Math.min(2,devicePixelRatio||1);
 
 // the speed chart, from the same readings as the other looks
